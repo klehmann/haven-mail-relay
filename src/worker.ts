@@ -10,7 +10,8 @@
  * Protocol (`/v1/tunnel`, WebSocket):
  *   1. client → text  {"v":1,"token":"…","host":"imap.example.com","port":993}
  *   2. relay  → text  {"ok":true} | {"ok":false,"error":"…"} (then close)
- *   3. binary frames in both directions are the TCP byte stream.
+ *   3. binary frames in both directions are the TCP byte stream; the text
+ *      frame "ping" (answered with "pong") keeps a quiet tunnel open.
  * The token goes in the first message, not in the URL, so it never lands in
  * access logs.
  */
@@ -122,7 +123,12 @@ async function runTunnel(ws: WebSocket, env: Env): Promise<void> {
   // Browser → server. Writes are chained so they stay in order.
   let writes = Promise.resolve();
   ws.addEventListener("message", (event: MessageEvent) => {
-    if (typeof event.data === "string") return shutdown(1003, "binary frames only");
+    // Text frames after the hello are keepalives: Cloudflare ends WebSockets
+    // that stay silent for about a minute, e.g. during IMAP IDLE.
+    if (typeof event.data === "string") {
+      if (event.data === "ping") ws.send("pong");
+      return;
+    }
     // Newer compatibility dates deliver binary frames as Blob unless binaryType is set.
     const data = event.data as ArrayBuffer | Blob;
     writes = writes

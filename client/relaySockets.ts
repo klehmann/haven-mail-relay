@@ -40,6 +40,8 @@ export interface RelayOptions {
 
 setCryptoImplementation(webcryptoCrypto);
 
+const KEEPALIVE_MS = 30_000;
+
 const noop = () => undefined;
 const silentLogger = { trace: noop, debug: noop, info: noop, warn: noop, error: noop };
 
@@ -130,7 +132,12 @@ export function relaySockets(options: RelayOptions): SocketProvider {
       let tlsClient: ReturnType<typeof makeTLSClient> | null = null;
       let tlsInput = Promise.resolve();
 
+      // Cloudflare ends WebSockets that stay silent for about a minute.
+      const keepalive = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) ws.send("ping");
+      }, KEEPALIVE_MS);
       ws.onmessage = (event) => {
+        if (typeof event.data === "string") return; // "pong"
         const bytes = new Uint8Array(event.data as ArrayBuffer);
         if (tlsClient) {
           const client = tlsClient;
@@ -141,6 +148,7 @@ export function relaySockets(options: RelayOptions): SocketProvider {
         } else raw.push(bytes);
       };
       ws.onclose = () => {
+        clearInterval(keepalive);
         raw.end();
         // Let decryption of what already arrived finish first.
         void tlsInput.then(() => plain.end());

@@ -6,15 +6,15 @@ const minutes = Number(process.env.IDLE_MINUTES ?? 6);
 const started = Date.now();
 const elapsed = () => `${((Date.now() - started) / 60000).toFixed(1)} min`;
 const dec = new TextDecoder();
-const s = await sockets.connect({ host: "imap.gmail.com", port: 993, tls: true });
+const s = await sockets.connect({ host: process.env.IDLE_HOST ?? "imap.gmail.com", port: 993, tls: true });
 console.log("greeting", dec.decode((await s.read())!).trim().slice(0, 40));
 // The next read either sees the connection end early or the CAPABILITY answer.
 const next = s.read().then((chunk) => {
   if (!chunk) {
-    console.log(`FAIL closed after ${elapsed()}`);
+    console.log(`FAIL ${process.env.IDLE_HOST ?? "imap.gmail.com"} closed after ${elapsed()}`);
     process.exit(1);
   }
-  console.log(`PASS still alive after ${elapsed()}: ${dec.decode(chunk).slice(0, 40)}`);
+  console.log(`PASS ${process.env.IDLE_HOST ?? "imap.gmail.com"} still alive after ${elapsed()}: ${dec.decode(chunk).slice(0, 40)}`);
   process.exit(0);
 });
 await new Promise((resolve) => setTimeout(resolve, minutes * 60_000));
