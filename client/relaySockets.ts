@@ -40,6 +40,17 @@ export interface RelayOptions {
 
 setCryptoImplementation(webcryptoCrypto);
 
+/** Why the relay refused a tunnel (`code` from the Worker), or "relay-unreachable" when it did not answer. */
+export class MailRelayError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "MailRelayError";
+  }
+}
+
 const KEEPALIVE_MS = 30_000;
 
 const noop = () => undefined;
@@ -101,11 +112,11 @@ async function openTunnel(options: RelayOptions, host: string, port: number): Pr
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       ws.close();
-      reject(new Error("The mail relay did not answer in time"));
+      reject(new MailRelayError("relay-unreachable", "The mail relay did not answer in time"));
     }, options.connectTimeoutMs ?? 20_000);
-    const fail = (message: string) => {
+    const fail = (message: string, code = "relay-unreachable") => {
       clearTimeout(timer);
-      reject(new Error(message));
+      reject(new MailRelayError(code, message));
     };
     ws.onopen = () => ws.send(JSON.stringify({ v: 1, token: options.token, host, port }));
     ws.onerror = () => fail("Cannot reach the mail relay");
@@ -113,9 +124,9 @@ async function openTunnel(options: RelayOptions, host: string, port: number): Pr
     ws.onmessage = (event) => {
       clearTimeout(timer);
       if (typeof event.data !== "string") return fail("The mail relay answered with data before accepting");
-      const answer = JSON.parse(event.data) as { ok: boolean; error?: string };
+      const answer = JSON.parse(event.data) as { ok: boolean; code?: string; error?: string };
       if (answer.ok) resolve();
-      else fail(`The mail relay refused ${host}:${port}: ${answer.error}`);
+      else fail(`The mail relay refused ${host}:${port}: ${answer.error}`, answer.code ?? "refused");
     };
   });
   return ws;

@@ -9,7 +9,9 @@
  *
  * Protocol (`/v1/tunnel`, WebSocket):
  *   1. client → text  {"v":1,"token":"…","host":"imap.example.com","port":993}
- *   2. relay  → text  {"ok":true} | {"ok":false,"error":"…"} (then close)
+ *   2. relay  → text  {"ok":true} | {"ok":false,"code":"…","error":"…"} (then close);
+ *      code is protocol | unauthorized | forbidden-target | unreachable |
+ *      cloudflare-target (Cloudflare does not let Workers open TCP to its own IPs)
  *   3. binary frames in both directions are the TCP byte stream; the text
  *      frame "ping" (answered with "pong") keeps a quiet tunnel open.
  * The token goes in the first message, not in the URL, so it never lands in
@@ -28,7 +30,9 @@ export interface Env extends PolicyEnv {
   LOG_STATS?: string;
 }
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
+
+type RefusalCode = "protocol" | "unauthorized" | "forbidden-target" | "unreachable" | "cloudflare-target";
 const AUTH_TIMEOUT_MS = 10_000;
 const CONNECT_TIMEOUT_MS = 15_000;
 /** Upper bound for one WebSocket frame to the browser (the Worker accepts 32 MiB inbound). */
@@ -91,14 +95,14 @@ async function runTunnel(ws: WebSocket, env: Env): Promise<void> {
     closeQuietly(ws, 1008, "hello expected");
     return;
   }
-  const refuse = (error: string, code = 1008) => {
-    ws.send(JSON.stringify({ ok: false, error }));
-    closeQuietly(ws, code, error);
+  const refuse = (code: RefusalCode, error: string, closeCode = 1008) => {
+    ws.send(JSON.stringify({ ok: false, code, error }));
+    closeQuietly(ws, closeCode, error);
   };
-  if (hello.v !== 1) return refuse("unsupported protocol version");
-  if (!(await tokenValid(env, hello.token))) return refuse("invalid token");
+  if (hello.v !== 1) return refuse("protocol", "unsupported protocol version");
+  if (!(await tokenValid(env, hello.token))) return refuse("unauthorized", "invalid token");
   const target = checkTarget(policy, hello.host, hello.port, env.ALLOW_LOOPBACK === "1");
-  if (!target.ok) return refuse(target.reason);
+  if (!target.ok) return refuse("forbidden-target", target.reason);
   const hostname = (hello.host as string).trim().toLowerCase();
   const port = hello.port as number;
 
@@ -107,7 +111,11 @@ async function runTunnel(ws: WebSocket, env: Env): Promise<void> {
     socket = connect({ hostname, port }, { secureTransport: "off", allowHalfOpen: false });
     await withTimeout(socket.opened, CONNECT_TIMEOUT_MS, "connect timed out");
   } catch (error) {
-    return refuse(`cannot reach ${hostname}:${port}: ${error instanceof Error ? error.message : String(error)}`, 1011);
+    const message = error instanceof Error ? error.message : String(error);
+    const code = /cannot connect to the specified address|proxy request failed/i.test(message)
+      ? "cloudflare-target"
+      : "unreachable";
+    return refuse(code, `cannot reach ${hostname}:${port}: ${message}`, 1011);
   }
   ws.send(JSON.stringify({ ok: true }));
 

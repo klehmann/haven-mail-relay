@@ -1,6 +1,6 @@
 {
   "name": "haven-mail-relay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Cloudflare Worker that lets the Haven PWA reach IMAP, SMTP and CalDAV servers through an end-to-end encrypted WebSocket tunnel",
@@ -8,7 +8,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --test test/*.test.ts",
+    "bundle": "esbuild src/worker.ts --bundle --format=esm --platform=neutral --target=es2022 --external:cloudflare:sockets --outfile=dist/worker.js"
   },
   "cloudflare": {
     "bindings": {
