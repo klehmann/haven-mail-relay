@@ -1,0 +1,42 @@
+# Haven Mail Relay
+
+A Cloudflare Worker that lets the **Haven PWA** reach IMAP, SMTP (submission) and CalDAV/CardDAV servers. Browsers have no TCP sockets and most DAV servers send no CORS headers; Haven Desktop and the native apps solve that in their shell, the PWA uses this relay.
+
+The Worker is a byte pipe: it opens the TCP connection (`connect()` from `cloudflare:sockets`) and forwards bytes over a WebSocket. **TLS runs in the browser**, end to end with the mail server, so the Worker never sees passwords or mail, only host names, timing and sizes.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/OWNER/haven-mail-relay)
+
+## Configuration
+
+| Name | Kind | Meaning |
+| --- | --- | --- |
+| `RELAY_TOKEN` | secret | Shared secret Haven sends to open a tunnel (`openssl rand -base64 32`). Comma-separate several for rotation. |
+| `ALLOWED_HOSTS` | var | Optional host patterns, e.g. `imap.gmx.net, *.example.com`. Empty: every public DNS name. |
+| `ALLOWED_PORTS` | var | Optional. Default `143, 993, 465, 587, 443`. Port 25 is never allowed (Cloudflare blocks it anyway). |
+| `ALLOWED_ORIGINS` | var | Optional. Your Haven's origin, e.g. `https://haven.example.com`. |
+
+IP literals and local names (`localhost`, `*.local`, `*.internal`, …) are always refused.
+
+## Protocol
+
+`GET /v1/status` → JSON with version and effective policy.
+
+`/v1/tunnel` (WebSocket): first message (text) `{"v":1,"token":"…","host":"imap.example.com","port":993}`; answer `{"ok":true}` or `{"ok":false,"error":"…"}`; then binary frames are the TCP stream.
+
+## Client
+
+- `client/relaySockets.ts`: the `SocketProvider` mindoomail-facade takes (`connect`, `read`, `write`, `startTls`, `close`), TLS 1.2/1.3 in the browser via `@reclaimprotocol/tls` on WebCrypto.
+- `client/strictCertificates.ts`: chain checks the TLS library lacks (issuers must be CAs, leaf must allow `serverAuth`).
+- `client/relayFetch.ts`: HTTP/1.1 over the tunnel for CalDAV/CardDAV.
+
+## Development
+
+```bash
+npm install
+cp .dev.vars.example .dev.vars   # set RELAY_TOKEN; ALLOW_LOOPBACK=1 and extra ALLOWED_PORTS for local tests
+npx wrangler dev --port 8797
+npm test                                                   # policy unit tests
+RELAY_TOKEN=… npx tsx test/e2e-local.ts                    # facade IMAP/SMTP against local Stalwart
+RELAY_TOKEN=… npx tsx test/e2e-forged-chain.ts             # forged certificate chain is refused
+RELAY_URL=wss://…/v1/tunnel RELAY_TOKEN=… npx tsx test/e2e-remote.ts
+```

@@ -1,0 +1,17 @@
+{
+  // Haven Mail Relay: IMAP/SMTP/CalDAV for the Haven PWA via a WebSocket tunnel.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "haven-mail-relay",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "vars": {
+    // Comma-separated. Empty: 143, 993, 465, 587, 443. Port 25 is never allowed.
+    "ALLOWED_PORTS": "",
+    // Comma-separated host patterns, e.g. "imap.gmx.net, *.example.com". Empty: every public host.
+    "ALLOWED_HOSTS": "",
+    // Comma-separated origins of your Haven, e.g. "https://haven.example.com". Empty: any.
+    "ALLOWED_ORIGINS": ""
+  }
+}

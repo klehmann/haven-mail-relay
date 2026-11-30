@@ -1,0 +1,36 @@
+{
+  "name": "haven-mail-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that lets the Haven PWA reach IMAP, SMTP and CalDAV servers through an end-to-end encrypted WebSocket tunnel",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "cloudflare": {
+    "bindings": {
+      "RELAY_TOKEN": {
+        "description": "Shared secret that Haven sends to open a tunnel. Generate one with `openssl rand -base64 32` and paste the same value into Haven (Settings › Tenants › Mail relay)."
+      },
+      "ALLOWED_HOSTS": {
+        "description": "Optional. Comma-separated mail servers, e.g. `imap.gmx.net, mail.gmx.net, *.example.com`. Empty allows every public host on the mail ports."
+      },
+      "ALLOWED_ORIGINS": {
+        "description": "Optional. The address of your Haven, e.g. `https://haven.example.com`."
+      }
+    }
+  },
+  "dependencies": {
+    "@peculiar/x509": "^1.12.3",
+    "@reclaimprotocol/tls": "0.1.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261006.1",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "wrangler": "4.149.0"
+  }
+}

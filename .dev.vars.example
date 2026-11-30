@@ -1,0 +1,2 @@
+# Shared secret Haven sends to open a tunnel. Generate one with: openssl rand -base64 32
+RELAY_TOKEN=change-me-to-a-long-random-string
