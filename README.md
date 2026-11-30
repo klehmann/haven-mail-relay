@@ -6,7 +6,7 @@ A Cloudflare Worker that lets the **Haven PWA** reach IMAP, SMTP (submission) an
 
 The Worker is a byte pipe: it opens the TCP connection (`connect()` from `cloudflare:sockets`) and forwards bytes over a WebSocket. **TLS runs in the browser**, end to end with the mail server, so the Worker never sees passwords or mail, only host names, timing and sizes.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/OWNER/haven-mail-relay)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/klehmann/haven-mail-relay)
 
 ## Configuration
 

@@ -13,7 +13,7 @@
   "cloudflare": {
     "bindings": {
       "RELAY_TOKEN": {
-        "description": "Shared secret that Haven sends to open a tunnel. Generate one with `openssl rand -base64 32` and paste the same value into Haven (Settings › Tenants › Mail relay)."
+        "description": "Shared secret that Haven sends to open a tunnel. Generate one with `openssl rand -base64 32` and paste the same value into Haven (Settings \u203a Tenants \u203a Mail relay)."
       },
       "ALLOWED_HOSTS": {
         "description": "Optional. Comma-separated mail servers, e.g. `imap.gmx.net, mail.gmx.net, *.example.com`. Empty allows every public host on the mail ports."
@@ -32,5 +32,11 @@
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "wrangler": "4.149.0"
+  },
+  "license": "Apache-2.0",
+  "author": "Mindoo GmbH",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/klehmann/haven-mail-relay.git"
   }
 }
