@@ -200,7 +200,7 @@ function statusPage(env: Env): Response {
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/" || url.pathname === "/v1/status") return statusPage(env);
     if (url.pathname !== "/v1/tunnel") return new Response("Not found", { status: 404 });
@@ -214,7 +214,8 @@ export default {
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
     server.accept();
     (server as WebSocket & { binaryType: string }).binaryType = "arraybuffer";
-    ctx.waitUntil(runTunnel(server, env));
+    // Not waitUntil (capped at 30 s after the response): the open WebSocket keeps the request alive.
+    void runTunnel(server, env);
     return new Response(null, { status: 101, webSocket: client });
   },
 } satisfies ExportedHandler<Env>;
