@@ -58,7 +58,7 @@ Logs in your Cloudflare account can contain the first row, never the second.
 
 Your Worker should not become a free proxy for others:
 
-- **Authentication:** a tunnel opens only with a valid credential of a member of your Haven tenant. The prototype uses a shared secret (`RELAY_TOKEN`); the planned version checks a signature of a tenant member against your tenant administrators' public keys, so the Worker stores no secret at all.
+- **Authentication:** a tunnel opens only with a valid credential. A relay you run yourself uses a shared secret (`RELAY_TOKEN`) that Haven keeps in your tenant's encrypted settings. Mindoo's default relay instead accepts 5-minute tickets that a MindooDB server signs for members of its tenants; the relay holds only the server's public key (`TICKET_PUBLIC_KEYS`) and learns the tenant id and a hash of the device, not who you are.
 - **Ports:** only 143, 993, 465, 587 and 443. Port 25 (server-to-server mail, the one spammers want) can never be enabled, and Cloudflare blocks it anyway. Submission ports require a login, so the relay cannot be used to send spam.
 - **Targets:** only public DNS names. IP addresses, `localhost` and local names (`*.local`, `*.internal`, …) are refused, and Cloudflare additionally blocks private networks. Optionally you can restrict the relay to a list of hosts (`ALLOWED_HOSTS`).
 

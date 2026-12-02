@@ -13,6 +13,8 @@ The Worker is a byte pipe: it opens the TCP connection (`connect()` from `cloudf
 | Name | Kind | Meaning |
 | --- | --- | --- |
 | `RELAY_TOKEN` | secret | Shared secret Haven sends to open a tunnel (`openssl rand -base64 32`). Comma-separate several for rotation. |
+| `TICKET_PUBLIC_KEYS` | var | Alternatively (Mindoo's default relay): Ed25519 public keys (raw, base64, comma-separated) of MindooDB servers. A tunnel then needs a 5-minute relay ticket the server issues to tenant members (`POST /:tenantId/relay-tickets`, MindooDB `MINDOODB_RELAY_TICKET_KEY`). |
+| `RELAY_RATE_LIMIT` | rate-limit binding | Optional; limits tunnels per tenant (tickets) or for the token. |
 | `ALLOWED_HOSTS` | var | Optional host patterns, e.g. `imap.gmx.net, *.example.com`. Empty: every public DNS name. |
 | `ALLOWED_PORTS` | var | Optional. Default `143, 993, 465, 587, 443`. Port 25 is never allowed (Cloudflare blocks it anyway). |
 | `ALLOWED_ORIGINS` | var | Optional. Your Haven's origin, e.g. `https://haven.example.com`. |
@@ -23,7 +25,7 @@ IP literals and local names (`localhost`, `*.local`, `*.internal`, …) are alwa
 
 `GET /v1/status` → JSON with version and effective policy.
 
-`/v1/tunnel` (WebSocket): first message (text) `{"v":1,"token":"…","host":"imap.example.com","port":993}`; answer `{"ok":true}` or `{"ok":false,"error":"…"}`; then binary frames are the TCP stream.
+`/v1/tunnel` (WebSocket): first message (text) `{"v":1,"token":"…","host":"imap.example.com","port":993}` (or `"ticket":"…"` instead of `"token"`); answer `{"ok":true}` or `{"ok":false,"error":"…"}`; then binary frames are the TCP stream.
 
 ## Client
 

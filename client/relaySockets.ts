@@ -30,7 +30,10 @@ export interface SocketProvider {
 export interface RelayOptions {
   /** wss://haven-mail-relay.<account>.workers.dev/v1/tunnel */
   url: string;
-  token: string;
+  /** The relay's own shared token (a relay the tenant admin set up). */
+  token?: string;
+  /** Or: a fresh relay ticket from the tenant's MindooDB server, asked for per connection (Mindoo's default relay). */
+  ticket?: () => Promise<string>;
   /** Extra trust anchors (PEM), for test servers with their own certificate. */
   extraRootCertificates?: string[];
   /** Defaults to the global WebSocket. */
@@ -118,7 +121,18 @@ async function openTunnel(options: RelayOptions, host: string, port: number): Pr
       clearTimeout(timer);
       reject(new MailRelayError(code, message));
     };
-    ws.onopen = () => ws.send(JSON.stringify({ v: 1, token: options.token, host, port }));
+    ws.onopen = () => {
+      const credential = options.ticket
+        ? options.ticket().then((ticket) => ({ ticket }))
+        : Promise.resolve({ token: options.token });
+      credential.then(
+        (auth) => ws.send(JSON.stringify({ v: 1, ...auth, host, port })),
+        (error: unknown) => {
+          ws.close();
+          fail(`No relay ticket: ${error instanceof Error ? error.message : String(error)}`, "unauthorized");
+        },
+      );
+    };
     ws.onerror = () => fail("Cannot reach the mail relay");
     ws.onclose = (event) => fail(`The mail relay closed the connection (${event.code} ${event.reason})`);
     ws.onmessage = (event) => {

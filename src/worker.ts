@@ -8,7 +8,7 @@
  * server: the Worker only ever sees ciphertext (and the host name).
  *
  * Protocol (`/v1/tunnel`, WebSocket):
- *   1. client → text  {"v":1,"token":"…","host":"imap.example.com","port":993}
+ *   1. client → text  {"v":1,"token":"…" | "ticket":"…","host":"imap.example.com","port":993}
  *   2. relay  → text  {"ok":true} | {"ok":false,"code":"…","error":"…"} (then close);
  *      code is protocol | unauthorized | forbidden-target | unreachable |
  *      cloudflare-target (Cloudflare does not let Workers open TCP to its own IPs)
@@ -20,19 +20,34 @@
 import { connect } from "cloudflare:sockets";
 
 import { checkTarget, originAllowed, readPolicy, type PolicyEnv } from "./policy.ts";
+import { publicKeysOf, verifyTicket } from "./tickets.ts";
 
 export interface Env extends PolicyEnv {
   /** Secret. One or more tokens separated by commas (for rotation). */
   RELAY_TOKEN?: string;
+  /**
+   * Public keys (raw Ed25519, base64, comma-separated) of MindooDB servers
+   * whose relay tickets open a tunnel (src/tickets.ts). Mindoo's default
+   * relay uses these instead of a shared token.
+   */
+  TICKET_PUBLIC_KEYS?: string;
+  /** Optional Workers rate-limit binding, keyed per tenant (tickets) or per token. */
+  RELAY_RATE_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   /** Local development only: lets the tunnel reach localhost. */
   ALLOW_LOOPBACK?: string;
   /** "1": log bytes/reads/frames per tunnel (for measuring). */
   LOG_STATS?: string;
 }
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
-type RefusalCode = "protocol" | "unauthorized" | "forbidden-target" | "unreachable" | "cloudflare-target";
+type RefusalCode =
+  | "protocol"
+  | "unauthorized"
+  | "rate-limited"
+  | "forbidden-target"
+  | "unreachable"
+  | "cloudflare-target";
 const AUTH_TIMEOUT_MS = 10_000;
 const CONNECT_TIMEOUT_MS = 15_000;
 /** Upper bound for one WebSocket frame to the browser (the Worker accepts 32 MiB inbound). */
@@ -100,7 +115,14 @@ async function runTunnel(ws: WebSocket, env: Env): Promise<void> {
     closeQuietly(ws, closeCode, error);
   };
   if (hello.v !== 1) return refuse("protocol", "unsupported protocol version");
-  if (!(await tokenValid(env, hello.token))) return refuse("unauthorized", "invalid token");
+  // A tenant member's ticket from a MindooDB server, or the relay's own token.
+  const ticket = await verifyTicket((hello as { ticket?: unknown }).ticket, publicKeysOf(env.TICKET_PUBLIC_KEYS));
+  if (!ticket && !(await tokenValid(env, hello.token))) return refuse("unauthorized", "invalid ticket or token");
+  if (env.RELAY_RATE_LIMIT) {
+    const key = ticket ? `tenant:${ticket.tid}` : "token";
+    const { success } = await env.RELAY_RATE_LIMIT.limit({ key });
+    if (!success) return refuse("rate-limited", "too many tunnels, try again shortly", 1013);
+  }
   const target = checkTarget(policy, hello.host, hello.port, env.ALLOW_LOOPBACK === "1");
   if (!target.ok) return refuse("forbidden-target", target.reason);
   const hostname = (hello.host as string).trim().toLowerCase();
@@ -198,12 +220,17 @@ async function runTunnel(ws: WebSocket, env: Env): Promise<void> {
 
 function statusPage(env: Env): Response {
   const policy = readPolicy(env);
-  const configured = Boolean(env.RELAY_TOKEN && env.RELAY_TOKEN.length >= 16);
+  const tickets = publicKeysOf(env.TICKET_PUBLIC_KEYS).length > 0;
+  const configured = Boolean(env.RELAY_TOKEN && env.RELAY_TOKEN.length >= 16) || tickets;
   const body = {
     service: "haven-mail-relay",
     version: VERSION,
     ready: configured,
-    hint: configured ? undefined : "Set the RELAY_TOKEN secret (at least 16 characters).",
+    hint: configured ? undefined : "Set the RELAY_TOKEN secret (at least 16 characters) or TICKET_PUBLIC_KEYS.",
+    auth: [
+      ...(env.RELAY_TOKEN ? ["token"] : []),
+      ...(tickets ? ["ticket"] : []),
+    ],
     ports: [...policy.ports],
     hosts: policy.hosts.length ? policy.hosts : "any public host",
     origins: policy.origins.length ? policy.origins : "any",
