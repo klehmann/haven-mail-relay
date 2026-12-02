@@ -32,8 +32,10 @@ export interface RelayOptions {
   url: string;
   /** The relay's own shared token (a relay the tenant admin set up). */
   token?: string;
-  /** Or: a fresh relay ticket from the tenant's MindooDB server, asked for per connection (Mindoo's default relay). */
+  /** Or: a relay ticket from the tenant's MindooDB server, asked for per connection. */
   ticket?: () => Promise<string>;
+  /** Or: a session from the relay's `POST /v1/session` (after a Turnstile check), asked for per connection. */
+  session?: () => Promise<string>;
   /** Extra trust anchors (PEM), for test servers with their own certificate. */
   extraRootCertificates?: string[];
   /** Defaults to the global WebSocket. */
@@ -122,14 +124,16 @@ async function openTunnel(options: RelayOptions, host: string, port: number): Pr
       reject(new MailRelayError(code, message));
     };
     ws.onopen = () => {
-      const credential = options.ticket
-        ? options.ticket().then((ticket) => ({ ticket }))
-        : Promise.resolve({ token: options.token });
+      const credential: Promise<Record<string, string | undefined>> = options.session
+        ? options.session().then((session) => ({ session }))
+        : options.ticket
+          ? options.ticket().then((ticket) => ({ ticket }))
+          : Promise.resolve({ token: options.token });
       credential.then(
         (auth) => ws.send(JSON.stringify({ v: 1, ...auth, host, port })),
         (error: unknown) => {
           ws.close();
-          fail(`No relay ticket: ${error instanceof Error ? error.message : String(error)}`, "unauthorized");
+          fail(`No relay credential: ${error instanceof Error ? error.message : String(error)}`, "unauthorized");
         },
       );
     };

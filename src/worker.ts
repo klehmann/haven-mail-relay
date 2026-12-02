@@ -8,7 +8,8 @@
  * server: the Worker only ever sees ciphertext (and the host name).
  *
  * Protocol (`/v1/tunnel`, WebSocket):
- *   1. client → text  {"v":1,"token":"…" | "ticket":"…","host":"imap.example.com","port":993}
+ *   0. optional: POST /v1/session {"turnstile":"…"} → {"session":"…","expiresAt":…}
+ *   1. client → text  {"v":1,"session" | "ticket" | "token":"…","host":"imap.example.com","port":993}
  *   2. relay  → text  {"ok":true} | {"ok":false,"code":"…","error":"…"} (then close);
  *      code is protocol | unauthorized | forbidden-target | unreachable |
  *      cloudflare-target (Cloudflare does not let Workers open TCP to its own IPs)
@@ -20,6 +21,7 @@
 import { connect } from "cloudflare:sockets";
 
 import { checkTarget, originAllowed, readPolicy, type PolicyEnv } from "./policy.ts";
+import { DEFAULT_SESSION_MINUTES, issueSession, verifySession, verifyTurnstile } from "./sessions.ts";
 import { publicKeysOf, verifyTicket } from "./tickets.ts";
 
 export interface Env extends PolicyEnv {
@@ -31,7 +33,17 @@ export interface Env extends PolicyEnv {
    * relay uses these instead of a shared token.
    */
   TICKET_PUBLIC_KEYS?: string;
-  /** Optional Workers rate-limit binding, keyed per tenant (tickets) or per token. */
+  /**
+   * Secret of the Cloudflare Turnstile widget. With it (and SESSION_KEY),
+   * `POST /v1/session` trades a solved Turnstile challenge for a session
+   * ticket that opens tunnels (src/sessions.ts).
+   */
+  TURNSTILE_SECRET?: string;
+  /** Secret for signing session tickets (any long random string). */
+  SESSION_KEY?: string;
+  /** Session lifetime in minutes (default 30). */
+  SESSION_MINUTES?: string;
+  /** Optional Workers rate-limit binding, keyed per IP, session, tenant (tickets) or token. */
   RELAY_RATE_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   /** Local development only: lets the tunnel reach localhost. */
   ALLOW_LOOPBACK?: string;
@@ -39,7 +51,7 @@ export interface Env extends PolicyEnv {
   LOG_STATS?: string;
 }
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 
 type RefusalCode =
   | "protocol"
@@ -101,9 +113,50 @@ function closeQuietly(ws: WebSocket, code: number, reason: string): void {
   }
 }
 
-async function runTunnel(ws: WebSocket, env: Env): Promise<void> {
+async function limited(env: Env, key: string): Promise<boolean> {
+  if (!env.RELAY_RATE_LIMIT) return false;
+  const { success } = await env.RELAY_RATE_LIMIT.limit({ key });
+  return !success;
+}
+
+function corsHeaders(env: Env, origin: string | null): Record<string, string> {
   const policy = readPolicy(env);
-  let hello: { v?: unknown; token?: unknown; host?: unknown; port?: unknown };
+  const allowed = origin && originAllowed(policy, origin) ? origin : policy.origins.length ? "" : "*";
+  return allowed
+    ? {
+        "access-control-allow-origin": allowed,
+        "access-control-allow-methods": "POST, OPTIONS",
+        "access-control-allow-headers": "content-type",
+        vary: "origin",
+      }
+    : {};
+}
+
+/** `POST /v1/session` {"turnstile": "<token>"} → {"session","expiresAt"}. */
+async function createSession(request: Request, env: Env): Promise<Response> {
+  const origin = request.headers.get("origin");
+  const headers = { "content-type": "application/json", ...corsHeaders(env, origin) };
+  const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers });
+  if (!env.TURNSTILE_SECRET || !env.SESSION_KEY) return answer(503, { error: "sessions are not enabled" });
+  if (!originAllowed(readPolicy(env), origin)) return answer(403, { error: "origin not allowed" });
+  const ip = request.headers.get("cf-connecting-ip");
+  if (await limited(env, `session-ip:${ip ?? "unknown"}`)) return answer(429, { error: "too many sessions" });
+  let token: unknown;
+  try {
+    token = ((await request.json()) as { turnstile?: unknown }).turnstile;
+  } catch {
+    return answer(400, { error: "JSON body expected" });
+  }
+  if (typeof token !== "string" || !token || token.length > 2048) return answer(400, { error: "turnstile token expected" });
+  const check = await verifyTurnstile(env.TURNSTILE_SECRET, token, ip);
+  if (!check.success) return answer(401, { error: "turnstile check failed", codes: check["error-codes"] ?? [] });
+  const minutes = Math.min(Math.max(Number(env.SESSION_MINUTES) || DEFAULT_SESSION_MINUTES, 1), 24 * 60);
+  return answer(200, await issueSession(env.SESSION_KEY, minutes));
+}
+
+async function runTunnel(ws: WebSocket, env: Env, ip: string | null): Promise<void> {
+  const policy = readPolicy(env);
+  let hello: { v?: unknown; token?: unknown; ticket?: unknown; session?: unknown; host?: unknown; port?: unknown };
   try {
     hello = JSON.parse(await withTimeout(firstMessage(ws), AUTH_TIMEOUT_MS, "no hello"));
   } catch {
@@ -115,13 +168,15 @@ async function runTunnel(ws: WebSocket, env: Env): Promise<void> {
     closeQuietly(ws, closeCode, error);
   };
   if (hello.v !== 1) return refuse("protocol", "unsupported protocol version");
-  // A tenant member's ticket from a MindooDB server, or the relay's own token.
-  const ticket = await verifyTicket((hello as { ticket?: unknown }).ticket, publicKeysOf(env.TICKET_PUBLIC_KEYS));
-  if (!ticket && !(await tokenValid(env, hello.token))) return refuse("unauthorized", "invalid ticket or token");
-  if (env.RELAY_RATE_LIMIT) {
-    const key = ticket ? `tenant:${ticket.tid}` : "token";
-    const { success } = await env.RELAY_RATE_LIMIT.limit({ key });
-    if (!success) return refuse("rate-limited", "too many tunnels, try again shortly", 1013);
+  // A Turnstile session, a tenant member's ticket from a MindooDB server, or the relay's own token.
+  const session = await verifySession(hello.session, env.SESSION_KEY);
+  const ticket = session ? null : await verifyTicket(hello.ticket, publicKeysOf(env.TICKET_PUBLIC_KEYS));
+  if (!session && !ticket && !(await tokenValid(env, hello.token))) {
+    return refuse("unauthorized", "invalid session, ticket or token");
+  }
+  const key = session ? `session:${session.sid}` : ticket ? `tenant:${ticket.tid}` : "token";
+  if ((await limited(env, key)) || (session && (await limited(env, `tunnel-ip:${ip ?? "unknown"}`)))) {
+    return refuse("rate-limited", "too many tunnels, try again shortly", 1013);
   }
   const target = checkTarget(policy, hello.host, hello.port, env.ALLOW_LOOPBACK === "1");
   if (!target.ok) return refuse("forbidden-target", target.reason);
@@ -221,7 +276,8 @@ async function runTunnel(ws: WebSocket, env: Env): Promise<void> {
 function statusPage(env: Env): Response {
   const policy = readPolicy(env);
   const tickets = publicKeysOf(env.TICKET_PUBLIC_KEYS).length > 0;
-  const configured = Boolean(env.RELAY_TOKEN && env.RELAY_TOKEN.length >= 16) || tickets;
+  const sessions = Boolean(env.TURNSTILE_SECRET && env.SESSION_KEY);
+  const configured = Boolean(env.RELAY_TOKEN && env.RELAY_TOKEN.length >= 16) || tickets || sessions;
   const body = {
     service: "haven-mail-relay",
     version: VERSION,
@@ -230,6 +286,7 @@ function statusPage(env: Env): Response {
     auth: [
       ...(env.RELAY_TOKEN ? ["token"] : []),
       ...(tickets ? ["ticket"] : []),
+      ...(sessions ? ["turnstile"] : []),
     ],
     ports: [...policy.ports],
     hosts: policy.hosts.length ? policy.hosts : "any public host",
@@ -244,6 +301,13 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/" || url.pathname === "/v1/status") return statusPage(env);
+    if (url.pathname === "/v1/session") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsHeaders(env, request.headers.get("origin")) });
+      }
+      if (request.method === "POST") return createSession(request, env);
+      return new Response("Method not allowed", { status: 405 });
+    }
     if (url.pathname !== "/v1/tunnel") return new Response("Not found", { status: 404 });
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return new Response("WebSocket expected", { status: 426 });
@@ -256,7 +320,7 @@ export default {
     server.accept();
     (server as WebSocket & { binaryType: string }).binaryType = "arraybuffer";
     // Not waitUntil (capped at 30 s after the response): the open WebSocket keeps the request alive.
-    void runTunnel(server, env);
+    void runTunnel(server, env, request.headers.get("cf-connecting-ip"));
     return new Response(null, { status: 101, webSocket: client });
   },
 } satisfies ExportedHandler<Env>;
