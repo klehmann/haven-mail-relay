@@ -2,13 +2,31 @@
  * Against a deployed relay: public IMAP/SMTP servers (TLS and STARTTLS),
  * CalDAV over relayFetch, and a large HTTPS download for throughput and
  * CPU time.  RELAY_URL=wss://…/v1/tunnel RELAY_TOKEN=… npx tsx test/e2e-remote.ts
+ * (or RELAY_SESSION=… with a session from a Turnstile check instead of RELAY_TOKEN;
+ * RELAY_ORIGIN=https://… for a relay with ALLOWED_ORIGINS)
  */
 import { createHash } from "node:crypto";
+
+import NodeWebSocket from "ws";
 
 import { relayFetch } from "../client/relayFetch.ts";
 import { relaySockets, type TcpSocket } from "../client/relaySockets.ts";
 
-const sockets = relaySockets({ url: process.env.RELAY_URL!, token: process.env.RELAY_TOKEN! });
+const origin = process.env.RELAY_ORIGIN;
+const WithOrigin = origin
+  ? (class extends NodeWebSocket {
+      constructor(url: string | URL) {
+        super(url, { origin });
+      }
+    } as unknown as typeof WebSocket)
+  : undefined;
+const sockets = relaySockets({
+  url: process.env.RELAY_URL!,
+  ...(WithOrigin ? { WebSocket: WithOrigin } : {}),
+  ...(process.env.RELAY_SESSION
+    ? { session: async () => process.env.RELAY_SESSION! }
+    : { token: process.env.RELAY_TOKEN! }),
+});
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 

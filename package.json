@@ -14,7 +14,7 @@
   "cloudflare": {
     "bindings": {
       "RELAY_TOKEN": {
-        "description": "Shared secret that Haven sends to open a tunnel. Generate one with `openssl rand -base64 32` and paste the same value into Haven (Settings \u203a Tenants \u203a Mail relay)."
+        "description": "Shared secret that Haven sends to open a tunnel. Generate one with `openssl rand -base64 32` and paste the same value into Haven (Settings › Tenants › Mail relay)."
       },
       "ALLOWED_HOSTS": {
         "description": "Optional. Comma-separated mail servers, e.g. `imap.gmx.net, mail.gmx.net, *.example.com`. Empty allows every public host on the mail ports."
@@ -30,9 +30,11 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261006.1",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "wrangler": "4.149.0"
+    "wrangler": "4.149.0",
+    "ws": "^8.21.0"
   },
   "license": "Apache-2.0",
   "author": "Mindoo GmbH",
