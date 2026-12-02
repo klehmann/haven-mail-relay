@@ -15,6 +15,7 @@ The Worker is a byte pipe: it opens the TCP connection (`connect()` from `cloudf
 | `RELAY_TOKEN` | secret | Shared secret Haven sends to open a tunnel (`openssl rand -base64 32`). Comma-separate several for rotation. |
 | `TICKET_PUBLIC_KEYS` | var | Alternatively (Mindoo's default relay): Ed25519 public keys (raw, base64, comma-separated) of MindooDB servers. A tunnel then needs a 5-minute relay ticket the server issues to tenant members (`POST /:tenantId/relay-tickets`, MindooDB `MINDOODB_RELAY_TICKET_KEY`). |
 | `TURNSTILE_SECRET` + `SESSION_KEY` | secrets | Mindoo's default relay: `POST /v1/session` with a solved [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) token returns a session (HMAC-signed with `SESSION_KEY`, `SESSION_MINUTES` default 30) that opens tunnels. Keeps bots out without any account. |
+| `TURNSTILE_SITE_KEY` | var | The widget's site key. With it, `GET /v1/turnstile?origin=<Haven origin>` serves the check page that Haven frames: it runs Turnstile on the relay's own origin (Haven's script policy stays closed) and posts the session to the Haven window. The widget's hostname list needs the relay's hostname. |
 | `RELAY_RATE_LIMIT` | rate-limit binding | Optional; limits sessions per IP, tunnels per session and IP, per tenant (tickets) or for the token. |
 | `ALLOWED_HOSTS` | var | Optional host patterns, e.g. `imap.gmx.net, *.example.com`. Empty: every public DNS name. |
 | `ALLOWED_PORTS` | var | Optional. Default `143, 993, 465, 587, 443`. Port 25 is never allowed (Cloudflare blocks it anyway). |
@@ -26,7 +27,11 @@ IP literals and local names (`localhost`, `*.local`, `*.internal`, …) are alwa
 
 `GET /v1/status` → JSON with version and effective policy.
 
-`/v1/tunnel` (WebSocket): first message (text) `{"v":1,"token":"…","host":"imap.example.com","port":993}` (or `"ticket":"…"` instead of `"token"`); answer `{"ok":true}` or `{"ok":false,"error":"…"}`; then binary frames are the TCP stream.
+`POST /v1/session` with `{"turnstile":"…"}` → `{"session":"…","expiresAt":…}`.
+
+`GET /v1/turnstile?origin=…` → the check page for a frame of an allowed origin; it posts `{"type":"haven-relay-session","session","expiresAt"}` (or `error`, or `interactive: true` when Turnstile wants a click) to that origin.
+
+`/v1/tunnel` (WebSocket): first message (text) `{"v":1,"token":"…","host":"imap.example.com","port":993}` (or `"session":"…"` or `"ticket":"…"` instead of `"token"`); answer `{"ok":true}` or `{"ok":false,"error":"…"}`; then binary frames are the TCP stream.
 
 ## Client
 

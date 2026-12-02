@@ -21,6 +21,7 @@
 import { connect } from "cloudflare:sockets";
 
 import { checkTarget, originAllowed, readPolicy, type PolicyEnv } from "./policy.ts";
+import { turnstilePage } from "./turnstilePage.ts";
 import { DEFAULT_SESSION_MINUTES, issueSession, verifySession, verifyTurnstile } from "./sessions.ts";
 import { publicKeysOf, verifyTicket } from "./tickets.ts";
 
@@ -39,6 +40,8 @@ export interface Env extends PolicyEnv {
    * ticket that opens tunnels (src/sessions.ts).
    */
   TURNSTILE_SECRET?: string;
+  /** Site key of the Turnstile widget, for the check page `/v1/turnstile`. */
+  TURNSTILE_SITE_KEY?: string;
   /** Secret for signing session tickets (any long random string). */
   SESSION_KEY?: string;
   /** Session lifetime in minutes (default 30). */
@@ -138,7 +141,9 @@ async function createSession(request: Request, env: Env): Promise<Response> {
   const headers = { "content-type": "application/json", ...corsHeaders(env, origin) };
   const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers });
   if (!env.TURNSTILE_SECRET || !env.SESSION_KEY) return answer(503, { error: "sessions are not enabled" });
-  if (!originAllowed(readPolicy(env), origin)) return answer(403, { error: "origin not allowed" });
+  // The relay's own check page (/v1/turnstile) asks same-origin.
+  const sameOrigin = origin === new URL(request.url).origin;
+  if (!sameOrigin && !originAllowed(readPolicy(env), origin)) return answer(403, { error: "origin not allowed" });
   const ip = request.headers.get("cf-connecting-ip");
   if (await limited(env, `session-ip:${ip ?? "unknown"}`)) return answer(429, { error: "too many sessions" });
   let token: unknown;
@@ -301,6 +306,16 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/" || url.pathname === "/v1/status") return statusPage(env);
+    if (url.pathname === "/v1/turnstile" && request.method === "GET") {
+      const parentOrigin = url.searchParams.get("origin") ?? "";
+      if (!env.TURNSTILE_SITE_KEY || !env.TURNSTILE_SECRET || !env.SESSION_KEY) {
+        return new Response("Sessions are not enabled", { status: 503 });
+      }
+      if (!/^https?:\/\/[^/\s]+$/.test(parentOrigin) || !originAllowed(readPolicy(env), parentOrigin)) {
+        return new Response("Origin not allowed", { status: 403 });
+      }
+      return turnstilePage(env.TURNSTILE_SITE_KEY, parentOrigin);
+    }
     if (url.pathname === "/v1/session") {
       if (request.method === "OPTIONS") {
         return new Response(null, { status: 204, headers: corsHeaders(env, request.headers.get("origin")) });
