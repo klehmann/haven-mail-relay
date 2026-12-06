@@ -1,0 +1,44 @@
+# Haven Mail Relay on Fly.io (Node server, see README › Deploy on Fly.io).
+# Change `app` to a name of your own before `fly launch --copy-config --no-deploy`.
+app = "haven-mail-relay"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  # Comma-separated origins of your Haven, e.g. "https://haven.example.com". Empty: any.
+  ALLOWED_ORIGINS = ""
+  # Comma-separated host patterns, e.g. "imap.gmx.net, *.example.com". Empty: every public host.
+  ALLOWED_HOSTS = ""
+  # Empty: 143, 993, 465, 587, 443. Port 25 is never allowed.
+  ALLOWED_PORTS = ""
+  # Tunnels and sessions per key and minute (per session, per IP, …); 0 turns the limit off.
+  RELAY_RATE_LIMIT_PER_MINUTE = "60"
+  # With Turnstile sessions: the widget's site key (public).
+  # TURNSTILE_SITE_KEY = ""
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Tunnels are long-lived WebSockets: keep one machine running.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 800
+    hard_limit = 1000
+
+  [[http_service.checks]]
+    grace_period = "5s"
+    interval = "30s"
+    method = "GET"
+    path = "/v1/status"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

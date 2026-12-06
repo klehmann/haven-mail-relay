@@ -1,20 +1,23 @@
 {
   "name": "haven-mail-relay",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "Cloudflare Worker that lets the Haven PWA reach IMAP, SMTP and CalDAV servers through an end-to-end encrypted WebSocket tunnel",
+  "description": "Relay that lets the Haven PWA reach IMAP, SMTP and CalDAV servers through an end-to-end encrypted WebSocket tunnel: a Cloudflare Worker or a Node server (Fly.io, Docker)",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.node.json",
     "test": "tsx --test test/*.test.ts",
-    "bundle": "esbuild src/worker.ts --bundle --format=esm --platform=neutral --target=es2022 --external:cloudflare:sockets --outfile=dist/worker.js"
+    "bundle": "esbuild src/worker.ts --bundle --format=esm --platform=neutral --target=es2022 --external:cloudflare:sockets --outfile=dist/worker.js",
+    "bundle:node": "esbuild src/node/server.ts --bundle --platform=node --format=cjs --target=node22 --external:bufferutil --external:utf-8-validate --outfile=dist/node-server.cjs",
+    "start:node": "node dist/node-server.cjs",
+    "dev:node": "npm run bundle:node && node --env-file-if-exists=.dev.vars dist/node-server.cjs"
   },
   "cloudflare": {
     "bindings": {
       "RELAY_TOKEN": {
-        "description": "Shared secret that Haven sends to open a tunnel. Generate one with `openssl rand -base64 32` and paste the same value into Haven (Settings › Tenants › Mail relay)."
+        "description": "Shared secret that Haven sends to open a tunnel. Generate one with `openssl rand -base64 32` and paste the same value into Haven (Settings \u203a Tenants \u203a Mail relay)."
       },
       "ALLOWED_HOSTS": {
         "description": "Optional. Comma-separated mail servers, e.g. `imap.gmx.net, mail.gmx.net, *.example.com`. Empty allows every public host on the mail ports."
@@ -26,7 +29,8 @@
   },
   "dependencies": {
     "@peculiar/x509": "^1.12.3",
-    "@reclaimprotocol/tls": "0.1.5"
+    "@reclaimprotocol/tls": "0.1.5",
+    "ws": "^8.21.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261006.1",
@@ -34,7 +38,7 @@
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "wrangler": "4.149.0",
-    "ws": "^8.21.0"
+    "esbuild": "^0.28.2"
   },
   "license": "Apache-2.0",
   "author": "Mindoo GmbH",
