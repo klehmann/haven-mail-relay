@@ -110,7 +110,26 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out;
 }
 
+/**
+ * The tunnel credential. A session can take a while (Turnstile, maybe a click
+ * by the user), so it is fetched before the WebSocket opens: the relay closes
+ * a tunnel that sends no hello within 10 seconds.
+ */
+async function tunnelCredential(options: RelayOptions): Promise<Record<string, string | undefined>> {
+  try {
+    if (options.session) return { session: await options.session() };
+    if (options.ticket) return { ticket: await options.ticket() };
+  } catch (error) {
+    throw new MailRelayError(
+      "unauthorized",
+      `No relay credential: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return { token: options.token };
+}
+
 async function openTunnel(options: RelayOptions, host: string, port: number): Promise<WebSocket> {
+  const auth = await tunnelCredential(options);
   const WS = options.WebSocket ?? globalThis.WebSocket;
   const ws = new WS(options.url);
   ws.binaryType = "arraybuffer";
@@ -123,20 +142,7 @@ async function openTunnel(options: RelayOptions, host: string, port: number): Pr
       clearTimeout(timer);
       reject(new MailRelayError(code, message));
     };
-    ws.onopen = () => {
-      const credential: Promise<Record<string, string | undefined>> = options.session
-        ? options.session().then((session) => ({ session }))
-        : options.ticket
-          ? options.ticket().then((ticket) => ({ ticket }))
-          : Promise.resolve({ token: options.token });
-      credential.then(
-        (auth) => ws.send(JSON.stringify({ v: 1, ...auth, host, port })),
-        (error: unknown) => {
-          ws.close();
-          fail(`No relay credential: ${error instanceof Error ? error.message : String(error)}`, "unauthorized");
-        },
-      );
-    };
+    ws.onopen = () => ws.send(JSON.stringify({ v: 1, ...auth, host, port }));
     ws.onerror = () => fail("Cannot reach the mail relay");
     ws.onclose = (event) => fail(`The mail relay closed the connection (${event.code} ${event.reason})`);
     ws.onmessage = (event) => {
